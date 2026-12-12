@@ -1,0 +1,47 @@
+name: 检查与演示
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22.17.0
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - name: 检查静态入口与离线构建
+        run: |
+          node scripts/offline.mjs "$RUNNER_TEMP/sample.html"
+          test -s "$RUNNER_TEMP/sample.html"
+          test ! -d public
+          test -z "$(find dist -type f ! -name 'index.html' ! -name '*.js' ! -name '*.css' ! -name 'THIRD-PARTY.md' -print)"
+      - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          path: dist
+  pages:
+    needs: check
+    if: github.repository == 'Mengqiking/space-fit' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    concurrency:
+      group: pages
+    steps:
+      - id: publish
+        uses: actions/deploy-pages@v4

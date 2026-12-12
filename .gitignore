@@ -21,3 +21,7 @@ test-results/
 *.webp
 private/
 local/
+*.html
+!index.html
+!docs/sample-room.png
+!docs/sample-packing.png
