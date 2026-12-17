@@ -1,8 +1,9 @@
 import * as T from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { validateRoom } from '../lib/model'
+import { accessories, validateRoom } from '../lib/model'
 import type { Room } from '../lib/geometry'
 import { furniture } from './furniture'
+import { studioFinish, contactMap, daylight } from './studio'
 
 export async function parseRoom(buf: ArrayBuffer) {
   if (buf.byteLength > 40 * 1024 * 1024 || buf.byteLength < 24)
@@ -31,11 +32,16 @@ export async function parseRoom(buf: ArrayBuffer) {
   group.traverse((o) => {
     if (tall.has(o.name) && !o.userData.wall) o.userData.backCut = true
     if (o instanceof T.Mesh) {
+      if (o.material instanceof T.MeshStandardMaterial) {
+        studioFinish(o.material)
+        if (o.material.map) daylight(o.material, room)
+      }
       o.castShadow = true
       o.receiveShadow = true
     }
   })
-  return { room, group }
+  const canHideAccessories = accessories.every((name) => group.getObjectByName(name))
+  return { room, group, canHideAccessories }
 }
 export function dispose(g: T.Object3D) {
   g.traverse((o) => {
@@ -43,6 +49,7 @@ export function dispose(g: T.Object3D) {
       if (!(o instanceof T.Sprite)) o.geometry.dispose()
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
         if (m.map) m.map.dispose()
+        if (m.aoMap) m.aoMap.dispose()
         m.dispose()
       }
     }
@@ -75,10 +82,10 @@ function plankTexture(privateRoom: boolean) {
   const ctx = c.getContext('2d')!
   let seed = 7321
   const next = () => (seed = (seed * 16807) % 2147483647) / 2147483647
-  ctx.fillStyle = privateRoom ? '#814424' : '#bb966e'
+  ctx.fillStyle = privateRoom ? '#524034' : '#bb966e'
   ctx.fillRect(0, 0, c.width, c.height)
   const colors = privateRoom
-    ? ['#b46d35', '#b8733d', '#be793d', '#c17a3e', '#b3713b']
+    ? ['#b6926d', '#b08c68', '#b79673', '#ad8761', '#c09e7b']
     : ['#e2c099', '#e4c9a7', '#ebceaf', '#e6c5a0', '#dfbf98']
   for (let y = 0; y < 1024; y += 44) {
     for (let x = -330 * next(); x < 1536; x += 336) {
@@ -171,9 +178,12 @@ export function buildRoom(r: Room, custom?: T.Group) {
   }
   const { north, south, west, east } = walls
   panel(room, w / 2, -7, d / 2, w + 16, 12, d + 16, '#f3eadd')
-  panel(room, w / 2, -0.6, d / 2, w, 1.2, d, '#ffffff').material.map = plankTexture(!!custom)
-  const base = custom ? '#dae2e3' : '#f5efe4'
-  panel(west, -4, h / 2, d / 2, 8, h, d + 16, custom ? '#bbc4c1' : '#b2c8bc')
+  const floor = panel(room, w / 2, -0.6, d / 2, w, 1.2, d, '#ffffff')
+  floor.material.map = plankTexture(!!custom)
+  floor.material.aoMap = contactMap(r)
+  floor.material.aoMapIntensity = 1.03
+  const base = custom ? '#e0dbce' : '#f5efe4'
+  panel(west, -4, h / 2, d / 2, 8, h, d + 16, custom ? '#d0cec5' : '#b2c8bc')
   panel(east, w + 4, h / 2, d / 2, 8, h, d + 16, base)
   const left = door.x - door.r,
     dh = Math.min(h, custom ? 200 : 215)
@@ -185,6 +195,9 @@ export function buildRoom(r: Room, custom?: T.Group) {
   panel(south, (w + win.x + win.w) / 2, h / 2, d + 4, w - win.x - win.w, h, 8, base)
   panel(south, wx, win.bottom / 2, d + 4, win.w, win.bottom, 8, base)
   panel(south, wx, (h + win.bottom + win.h) / 2, d + 4, win.w, h - win.bottom - win.h, 8, base)
+  for (const wall of Object.values(walls)) {
+    for (const part of wall.children) if (part instanceof T.Mesh) daylight(part.material, r)
+  }
   if (custom) room.add(custom)
   else {
     for (const wall of [west, east]) {
@@ -246,7 +259,7 @@ export function buildRoom(r: Room, custom?: T.Group) {
     new T.ShapeGeometry(shape),
     new T.MeshBasicMaterial({
       color: '#d18824',
-      opacity: 0.25,
+      opacity: 0.18,
       transparent: true,
       side: T.DoubleSide,
       depthWrite: false
@@ -269,5 +282,19 @@ export function buildRoom(r: Room, custom?: T.Group) {
     plane.position.set(f.x + f.w / 2, 0.4, f.z + f.d + f.clearance! / 2)
     zones.add(plane)
   }
-  return room
+  const ceiling = new T.Mesh(
+    new T.PlaneGeometry(w + 16, d + 16),
+    new T.MeshBasicMaterial({ color: '#efece5' })
+  )
+  ceiling.position.set(w / 2, h, d / 2)
+  ceiling.rotation.x = Math.PI / 2
+  ceiling.visible = false
+  room.add(ceiling)
+  const parts = accessories.map((name) => custom?.getObjectByName(name))
+  function setAccessories(current: Room, hidden: boolean) {
+    for (const part of parts) if (part) part.visible = !hidden
+    floor.material.aoMap?.dispose()
+    floor.material.aoMap = contactMap(current)
+  }
+  return { room, ceiling, zones, setAccessories }
 }

@@ -104,6 +104,24 @@ test('仅在单件或总体积明确超限时标明原因，仍给出部分可�
   assert.equal(unresolved.impossible, '')
 })
 
+test('切换英文只改变超限提示，保留组号、部分摆法和未判定结果', () => {
+  const bin: Dimensions = [10, 10, 10]
+  const oversized: PackGroup[] = [[5, 5, 5, 1], [12, 1, 1, 2]]
+  const original = pack(bin, oversized, true)
+  assert.equal(original.impossible, '第2组单件尺寸超出可用空间')
+  assert.deepEqual(pack(bin, oversized, true, false), original)
+  assert.deepEqual(pack(bin, oversized, true, true), {
+    items: original.items,
+    impossible: 'Item B is too large to fit'
+  })
+  const crowded: PackGroup[] = [[5, 5, 5, 9], empty]
+  assert.deepEqual(pack(bin, crowded, false, true), {
+    items: pack(bin, crowded, false).items,
+    impossible: 'Total item volume exceeds the available space'
+  })
+  assert.equal(pack(bin, [[6, 6, 6, 2], empty], true, true).impossible, '')
+})
+
 test('数量为零的组不占空间，支持毫米边界、浮点扣减和两组最大数量', () => {
   assert.deepEqual(pack([1, 1, 1], [empty, [99, 99, 99, 0]], false), { items: [], impossible: '' })
   assert.equal(pack([0.7 - 0.4, 1, 1], [[0.1, 1, 1, 3], empty], false).items.length, 3)

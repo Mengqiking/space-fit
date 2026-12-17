@@ -8,6 +8,8 @@ const models: Record<string, [number, number, number]> = {
   sofa: [205, 88, 85],
   wardrobe: [180, 58, 220],
   desk: [120, 80, 75],
+  stool: [40, 40, 44],
+  armchair: [72, 68, 78],
   chair: [52, 54, 86],
   shelf: [85, 32, 190],
   plant: [48, 48, 110],

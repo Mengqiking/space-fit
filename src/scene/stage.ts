@@ -2,15 +2,23 @@ import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { buildRoom, dispose } from './room'
-import { drawGaps } from './measure'
+import { drawGaps, drawDraft } from './measure'
+import { walkthrough } from './walk'
+import { gridPlane } from './studio'
 import { furniture } from './furniture'
 import { envelope, round, type Product } from '../lib/model'
 import type { Dimensions, PackedItem } from '../lib/pack'
 import type { Room } from '../lib/geometry'
 
-type Actions = { choose: (id: string) => void; move: (x: number, z: number) => void; finish: () => void }
+type Actions = {
+  choose: (id: string) => void
+  move: (x: number, z: number) => void
+  finish: () => void
+  blocked: () => void
+}
 const plane = new T.Plane(new T.Vector3(0, 1, 0), 0)
 const scaler = (i: number) => Math.max(0.1, i)
+const studioEye = new T.Vector3(0.56, 0.43, 0.829).normalize()
 const UP = new T.Vector3(0, 1, 0)
 
 export function stage(canvas: HTMLCanvasElement, actions: Actions) {
@@ -38,15 +46,17 @@ export function stage(canvas: HTMLCanvasElement, actions: Actions) {
   orbit.minPolarAngle = 0.00001
   orbit.minZoom = 0.52
   orbit.maxZoom = 5
-  const light = new T.DirectionalLight(0xfff6e8, 2.03)
-  const fill = new T.DirectionalLight(0xe1f2ff, 0.74)
+  const grid = gridPlane()
+  scene.add(grid)
+  const light = new T.DirectionalLight(0xfff7e9, 2.28)
+  const fill = new T.DirectionalLight(0xf7f5ed, 0.52)
   fill.position.set(-0.7, 0.8, -0.52)
   light.castShadow = true
   light.shadow.mapSize.set(2048, 2048)
   light.shadow.bias = -0.00025
   light.shadow.normalBias = 0.7
-  light.shadow.radius = 3.4
-  const ambient = new T.HemisphereLight(0xfffffa, 0xf2e4dc, 1.7)
+  light.shadow.radius = 5
+  const ambient = new T.HemisphereLight(0xfffdf6, 0xd2bca5, 1.23)
   const root = new T.Group(),
     packages = new T.Group(),
     additions = new T.Group()
@@ -59,12 +69,15 @@ export function stage(canvas: HTMLCanvasElement, actions: Actions) {
     zones = true,
     animation = 0,
     dead = false
-  let roomGroup: T.Group | undefined
+  let built: ReturnType<typeof buildRoom> | undefined
+  const walker = walkthrough(draw)
+  const daylight = new T.Color('#e0edf2')
+  let walking = false
   let walls: T.Object3D[] = []
-  let selected: T.Box3Helper | undefined
+  let selectedColor = '#ffb547'
   let drag: { id: number; dx: number; dz: number } | null = null
   const models = new Map<string, { mesh: T.Group; props: string; image?: string }>()
-  const ground = new T.Mesh(new T.PlaneGeometry(15000, 15000), new T.ShadowMaterial({ opacity: 0.115 }))
+  const ground = new T.Mesh(new T.PlaneGeometry(15000, 15000), new T.ShadowMaterial({ opacity: 0.32 }))
   ground.rotation.x = -Math.PI / 2
   scene.add(ground)
   function draw() {
@@ -73,6 +86,10 @@ export function stage(canvas: HTMLCanvasElement, actions: Actions) {
       animation = 0
       const eye = camera.position.clone().sub(orbit.target).normalize()
       for (const o of walls) {
+        if (walking) {
+          o.visible = true
+          continue
+        }
         if (o.userData.backCut) {
           o.visible = top || eye.z >= -0.02
           continue
@@ -82,16 +99,25 @@ export function stage(canvas: HTMLCanvasElement, actions: Actions) {
         ]
         o.visible = !top && v > 0.023
       }
-      if (!inBox && roomGroup) roomGroup.getObjectByName('zones')!.visible = zones
-      renderer.render(scene, camera)
-      labels.hidden = inBox || !top || !highlight
+      if (built) {
+        built.zones.visible = zones && !walking
+        built.ceiling.visible = walking
+      }
+      renderer.render(scene, walking ? walker.camera : camera)
+      labels.hidden = walking || inBox || (top && !highlight)
+      if (walking) return
+      if (!inBox && !top && dimensions) {
+        drawDraft(labels, camera, dimensions, highlight && envelope(highlight), selectedColor)
+        return
+      }
       if (!labels.hidden && highlight) {
         drawGaps(
           labels,
           camera,
           dimensions,
           envelope(highlight),
-          goods.filter((p) => p.id !== highlight?.id).map(envelope)
+          goods.filter((p) => p.id !== highlight?.id).map(envelope),
+          selectedColor
         )
       }
     })
@@ -105,7 +131,14 @@ export function stage(canvas: HTMLCanvasElement, actions: Actions) {
       [w, d, h] = size
     const span = top
       ? Math.max(w / aspect, d) * 1.19
-      : Math.max(Math.hypot(w, d) / aspect, Math.hypot(w, d) * 0.56 + h * 0.82) * (inBox ? 1.26 : 1.145)
+      : inBox
+        ? Math.max(Math.hypot(w, d) / aspect, Math.hypot(w, d) * 0.56 + h * 0.82) * 1.26
+        : Math.max(
+            (Math.hypot(w + 16, d + 16) / aspect) * (width > 660 ? 1.18 : 1.11),
+            (Math.hypot(w + 16, d + 16) * studioEye.y + (h + 13) * Math.hypot(studioEye.x, studioEye.z)) *
+              1.115
+          )
+    walker.resize(aspect)
     camera.left = (-span * aspect) / 2
     camera.right = (span * aspect) / 2
     camera.top = span / 2
@@ -116,14 +149,18 @@ export function stage(canvas: HTMLCanvasElement, actions: Actions) {
   function reset() {
     const [w, d, h] = size,
       span = Math.max(w, d, h)
-    orbit.target.set(w / 2, top ? 0 : h * (inBox ? 0.5 : 0.42), d / 2)
+    orbit.target.set(w / 2, top ? 0 : inBox ? h * 0.5 : h * 0.5 - 14, d / 2)
     camera.position
       .copy(orbit.target)
-      .addScaledVector(top ? new T.Vector3(0, 2, 0.00002) : new T.Vector3(1.45, 1.86, 2.47), span)
+      .addScaledVector(
+        top ? new T.Vector3(0, 2, 0.00002) : inBox ? new T.Vector3(1.45, 1.86, 2.47) : studioEye,
+        span * 2.5
+      )
     camera.up.copy(UP)
     camera.zoom = 1
+    light.shadow.intensity = top ? 0.44 : 1
     light.target.position.set(w / 2, 0, d / 2)
-    light.position.copy(light.target.position).addScaledVector(new T.Vector3(0.55, 1.75, 0.93), span)
+    light.position.copy(light.target.position).addScaledVector(new T.Vector3(0.88, 1.53, 1.33), span)
     const rad = span * 1.18
     Object.assign(light.shadow.camera, {
       left: -rad,
@@ -136,6 +173,8 @@ export function stage(canvas: HTMLCanvasElement, actions: Actions) {
     light.shadow.normalBias = 0.0012 * span
     light.shadow.camera.updateProjectionMatrix()
     ground.position.y = inBox ? -0.1 : -13.3
+    grid.position.y = ground.position.y - 0.2
+    grid.material.uniforms.stepCm.value = inBox ? Math.max(1, Math.round(span / 12)) : 25
     orbit.enableRotate = !top
     orbit.update()
     resize()
@@ -144,15 +183,15 @@ export function stage(canvas: HTMLCanvasElement, actions: Actions) {
   const observer = new ResizeObserver(resize)
   observer.observe(canvas)
   function setRoom(room: Room, glb?: T.Group) {
-    if (roomGroup) {
-      root.remove(roomGroup)
-      dispose(roomGroup)
+    if (built) {
+      root.remove(built.room)
+      dispose(built.room)
     }
     dimensions = room
-    roomGroup = buildRoom(room, glb)
-    root.add(roomGroup)
+    built = buildRoom(room, glb)
+    root.add(built.room)
     walls = []
-    roomGroup.traverse((o) => {
+    built.room.traverse((o) => {
       if (o.userData.wall || o.userData.backCut) walls.push(o)
     })
     size = [room.width, room.depth, room.height]
@@ -161,14 +200,31 @@ export function stage(canvas: HTMLCanvasElement, actions: Actions) {
     packages.visible = false
     reset()
   }
-  function items(list: Product[], id: string, status: string) {
+  function walk(enabled: boolean) {
+    if (enabled && (inBox || !built || drag || !walker.update(dimensions, goods.map(envelope), true)))
+      return false
+    if (!enabled) walker.stop()
+    walking = enabled
+    orbit.enabled = !enabled && !drag
+    grid.visible = ground.visible = !enabled
+    canvas.classList.remove('pick')
+    scene.background = enabled ? daylight : null
+    // 漫游中光源不变，只在家具或视图变化时重算阴影。
+    renderer.shadowMap.autoUpdate = !enabled
+    renderer.shadowMap.needsUpdate = true
+    draw()
+    return true
+  }
+  function items(list: Product[], id: string, status: string, room: Room, hidden: boolean) {
+    if (room !== dimensions) {
+      dimensions = room
+      built?.setAccessories(room, hidden)
+    }
     highlight = list.find((p) => p.id === id)
     goods = list
-    if (selected) {
-      scene.remove(selected)
-      selected.dispose()
-      selected = undefined
-    }
+    if (walking && !walker.update(room, list.map(envelope))) actions.blocked()
+    renderer.shadowMap.needsUpdate = true
+    selectedColor = status === 'error' ? '#ff7850' : '#ffb547'
     for (const [key, value] of models)
       if (!list.some((p) => p.id === key)) {
         additions.remove(value.mesh)
@@ -202,21 +258,6 @@ export function stage(canvas: HTMLCanvasElement, actions: Actions) {
       const { x, z, w, d } = envelope(p)
       mesh.position.set(x + w / 2, 0, z + d / 2)
       mesh.rotation.y = (p.turn * Math.PI) / 2
-      if (p.id === id && !inBox) {
-        const bounds = new T.Box3(
-          new T.Vector3(x - 1, 0.7, z - 1),
-          new T.Vector3(x + w + 1, p.h + 1, z + d + 1)
-        )
-        selected = new T.Box3Helper(
-          bounds,
-          new T.Color(status === 'error' ? '#e14e29' : status === 'warn' ? '#cf7817' : '#007d69')
-        )
-        const mat = selected.material as T.LineBasicMaterial
-        mat.depthTest = false
-        mat.transparent = true
-        selected.renderOrder = 8
-        scene.add(selected)
-      }
     }
     draw()
   }
@@ -225,14 +266,14 @@ export function stage(canvas: HTMLCanvasElement, actions: Actions) {
     inBox = true
     root.visible = false
     packages.visible = true
-    if (selected) selected.visible = false
+
     size = [...dims]
     dispose(packages)
     const [w, d, h] = size
     const cube = new T.BoxGeometry(w, h, d)
     const frame = new T.LineSegments(
       new T.EdgesGeometry(cube),
-      new T.LineBasicMaterial({ color: '#6c553d', transparent: true, opacity: 0.85, depthTest: false })
+      new T.LineBasicMaterial({ color: '#edce9e', transparent: true, opacity: 0.85, depthTest: false })
     )
     frame.renderOrder = 5
     frame.position.set(w / 2, h / 2, d / 2)
@@ -259,13 +300,13 @@ export function stage(canvas: HTMLCanvasElement, actions: Actions) {
     for (const o of list) {
       const m = new T.Mesh(
         new RoundedBoxGeometry(o.w * 0.992, o.h * 0.992, o.d * 0.992, 2, 0.35),
-        new T.MeshStandardMaterial({ color: o.k ? '#e5965e' : '#579e97' })
+        new T.MeshStandardMaterial({ color: o.k ? '#e1a153' : '#869c8b' })
       )
       m.position.set(pad + o.x + o.w / 2, pad + o.z + o.h / 2, d - pad - o.y - o.d / 2)
       m.castShadow = true
       m.receiveShadow = true
       packages.add(m)
-      const border = new T.BoxHelper(m, new T.Color(o.k ? '#ffce9e' : '#9bcfc6'))
+      const border = new T.BoxHelper(m, new T.Color(o.k ? '#ffce9e' : '#c1cbbb'))
       packages.add(border)
     }
     if (change) reset()
@@ -278,7 +319,7 @@ export function stage(canvas: HTMLCanvasElement, actions: Actions) {
         ((e.clientX - rect.left) / rect.width) * 2 - 1,
         1 - ((e.clientY - rect.top) / rect.height) * 2
       ),
-      camera
+      walking ? walker.camera : camera
     )
     return ray.ray.intersectPlane(plane, new T.Vector3())
   }
@@ -286,6 +327,10 @@ export function stage(canvas: HTMLCanvasElement, actions: Actions) {
     'pointerdown',
     (e) => {
       if (inBox || e.button !== 0 || drag) return
+      if (walking) {
+        walker.start(e)
+        return
+      }
       const pos = locate(e)
       if (!pos) return
       let hit: T.Object3D | undefined = ray.intersectObjects(additions.children, true)[0]?.object
@@ -301,6 +346,7 @@ export function stage(canvas: HTMLCanvasElement, actions: Actions) {
     true
   )
   canvas.addEventListener('pointermove', (e) => {
+    if (walking) return walker.turn(e)
     const pos = locate(e)
     if (drag && pos && e.pointerId === drag.id) {
       actions.move(round(pos.x - drag.dx), round(pos.z - drag.dz))
@@ -308,6 +354,20 @@ export function stage(canvas: HTMLCanvasElement, actions: Actions) {
       canvas.classList.toggle('pick', !!ray.intersectObjects(additions.children, true).length)
   })
   const end = (e: PointerEvent) => {
+    if (walking && walker.end(e)) {
+      locate(e)
+      // 仅选中视线里未被固定家具遮挡的物品。
+      const visible: T.Object3D[] = []
+      root.traverseVisible((o) => {
+        if (o instanceof T.Mesh) visible.push(o)
+      })
+      let hit: T.Object3D | null = ray.intersectObjects(visible, false)[0]?.object ?? null
+      while (hit && !hit.userData.uid) hit = hit.parent
+      if (hit) {
+        actions.choose(hit.userData.uid)
+        actions.finish()
+      }
+    }
     if (drag?.id === e.pointerId) {
       drag = null
       orbit.enabled = true
@@ -319,6 +379,13 @@ export function stage(canvas: HTMLCanvasElement, actions: Actions) {
   return {
     setRoom,
     items,
+    walk,
+    press: walker.press,
+    release: walker.release,
+    stop: walker.stop,
+    focusItem() {
+      if (walking && highlight) walker.focus(envelope(highlight))
+    },
     packView,
     windowSide() {
       const vector = camera.position.clone().sub(orbit.target)
@@ -351,6 +418,7 @@ export function stage(canvas: HTMLCanvasElement, actions: Actions) {
     },
     destroy() {
       dead = true
+      walker.stop()
       cancelAnimationFrame(animation)
       observer.disconnect()
       orbit.dispose()

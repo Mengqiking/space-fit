@@ -176,6 +176,47 @@ export function furniture(kind: string, w: number, d: number, h: number, color: 
       }
       break
     }
+    case 'stool': {
+      // 旋转剖面保留圆凳的鼓面和包边，分别按外径和高度缩放。
+      const profile = [
+        [0, 0.74],
+        [0.41, 0.74],
+        [0.468, 0.75],
+        [0.491, 0.775],
+        [0.5, 0.82],
+        [0.5, 0.91],
+        [0.491, 0.949],
+        [0.467, 0.974],
+        [0.407, 0.987],
+        [0.24, 0.997],
+        [0, 1]
+      ]
+      const seat = new THREE.LatheGeometry(
+        profile.map(([r, y]) => new THREE.Vector2(r, y)),
+        48
+      )
+      part(seat.scale(w, h, d), paint)
+      for (const y of [0.79, 0.94]) {
+        const seam = new THREE.TorusGeometry(0.494, 0.006, 6, 48)
+        part(
+          seam
+            .rotateX(Math.PI / 2)
+            .scale(w, h, d)
+            .translate(0, y * h, 0),
+          shadow
+        )
+      }
+      spindle([0, 0.716, 0], 0.89, 0.064, 0.89, oak)
+      for (const sx of ends)
+        for (const sz of ends) {
+          const r = Math.min(w, d, h) * 0.052
+          const lift = r / h
+          spindle([sx * 0.294, lift / 2, sz * 0.294], (1.35 * r) / w, lift, (1.35 * r) / d, iron)
+          bar([sx * 0.294, lift, sz * 0.294], [sx * 0.217, 0.7, sz * 0.217], r, oak, 0.72)
+        }
+      break
+    }
+    case 'armchair':
     case 'sofa': {
       feet(0.188, 0.033, 0.13)
       board([0, 0.256, -0.012], [0.969, 0.22, 0.94], shadow, 4)
@@ -188,6 +229,10 @@ export function furniture(kind: string, w: number, d: number, h: number, color: 
         const x = ((i + 0.5) / count - 0.5) * 0.809
         pillow([x, 0.423, 0.089], [0.801 / count, 0.207, 0.822], paint, 0.275)
         pillow([x, 0.723, -0.253], [0.804 / count, 0.554, 0.326], paint, 0.32, -0.21)
+      }
+      if (kind === 'armchair') {
+        pillow([0, 0.622, -0.013], [0.55, 0.236, 0.204], linen, 0.58, -0.23)
+        break
       }
       for (const side of ends) {
         pillow([side * 0.293, 0.681, -0.009], [0.205, 0.362, 0.291], side > 0 ? light : linen, 0.49, -0.24)

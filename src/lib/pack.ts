@@ -162,7 +162,7 @@ function better(candidate: Trial, current: Trial): boolean {
  * 默认只绕竖轴旋转。允许翻转时尝试六种朝向。
  * 返回从下到上、从后到前、从左到右的放置顺序。搜索可能只找到部分摆法。
  */
-export function pack(bin: Dimensions, groups: PackGroup[], flip: boolean): PackResult {
+export function pack(bin: Dimensions, groups: PackGroup[], flip: boolean, english = false): PackResult {
   if (
     !Array.isArray(bin) ||
     bin.length !== 3 ||
@@ -187,8 +187,13 @@ export function pack(bin: Dimensions, groups: PackGroup[], flip: boolean): PackR
   const b = makeKind(groups[1], 1, bounds, flip)
   const blocked = [a, b].find((kind) => kind.count > 0 && !kind.poses.length)
   let impossible = ''
-  if (blocked) impossible = '第' + (blocked.k + 1) + '组单件尺寸超出可用空间'
-  else if (a.volume * a.count + b.volume * b.count > capacity) impossible = '物品总体积超过可用空间'
+  if (blocked) {
+    impossible = english
+      ? `Item ${blocked.k === 0 ? 'A' : 'B'} is too large to fit`
+      : `第${blocked.k + 1}组单件尺寸超出可用空间`
+  } else if (a.volume * a.count + b.volume * b.count > capacity) {
+    impossible = english ? 'Total item volume exceeds the available space' : '物品总体积超过可用空间'
+  }
 
   // 优先扣除小件的体积，得到能装下的件数上界。最多试 12 种排列策略，每次放 32 件。
   const largeFirst = a.volume >= b.volume ? [a, b] : [b, a]

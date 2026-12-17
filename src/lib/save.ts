@@ -23,6 +23,8 @@ export function localStore() {
         else tx.objectStore('local').put(value, key)
         tx.oncomplete = () => ok()
         tx.onabort = () => no(tx.error)
+        // 每个事务只有一次写入。立即开始提交，避免紧接着刷新页面时丢失最后一步。
+        tx.commit?.()
       })
     }
   }

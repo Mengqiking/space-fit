@@ -2,8 +2,20 @@ import type { Rect, Room } from './geometry.ts'
 import { inspect } from './geometry.ts'
 import type { Dimensions, PackGroup } from './pack.ts'
 
-export type Product = Rect & { id: string; color: string; kind: string; turn: number; image?: string }
-export type Layout = { products: Product[]; active: string }
+export type Product = Rect & {
+  id: string
+  color: string
+  kind: string
+  turn: number
+  image?: string
+  customName?: boolean
+}
+export type Layout = { products: Product[]; active: string; accessoriesHidden?: boolean }
+
+export const accessories = ['床边层架', '桌边层架', '床头支架']
+export function visibleRoom(room: Room, hidden: boolean): Room {
+  return hidden ? { ...room, fixed: room.fixed.filter((f) => !accessories.includes(f.name)) } : room
+}
 export type Packing = { bin: Dimensions; groups: [PackGroup, PackGroup]; flip: boolean; pad: number }
 export const sample: Room = {
   name: '晴日公寓',
@@ -36,7 +48,9 @@ export const catalog: [string, string, number, number, number, string][] = [
   ['bed', '单人床', 98, 200, 92, '#9EB9C8'],
   ['wardrobe', '衣柜', 100, 55, 210, '#CAA578'],
   ['plant', '盆栽', 44, 44, 94, '#588775'],
-  ['lamp', '落地灯', 36, 36, 152, '#C5B590']
+  ['lamp', '落地灯', 36, 36, 152, '#C5B590'],
+  ['stool', '软垫圆凳', 40, 40, 44, '#9CA792'],
+  ['armchair', '单人沙发', 72, 68, 78, '#B87351']
 ]
 export function envelope(p: Product): Rect {
   const [w, d] = p.turn % 2 ? [p.d, p.w] : [p.w, p.d]

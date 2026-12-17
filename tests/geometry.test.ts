@@ -101,3 +101,46 @@ test('最近家具可在斜角，四面直线净空只计算正对物品，前�
   assert.equal(openings(room, item, [{ ...item, x: 135 }]).right, 0)
   assert.equal(openings(room, { ...item, z: -1 }, []).back, 0)
 })
+
+test('默认中文保持不变，英文可显示最近墙面、固定家具和可移动物品', () => {
+  const englishRoom = { ...room, name: 'Studio' }
+  const table = { ...item, name: 'Side table' }
+  const rack = { ...item, name: 'Shelf', x: 143, z: 154 }
+  const original = inspect(englishRoom, table, [])
+  assert.deepEqual(original, inspect(englishRoom, table, [], false))
+  assert.equal(original.title, '外廓无冲突')
+  assert.equal(original.detail, '距最近的墙面 100 cm')
+  assert.deepEqual(inspect(englishRoom, table, [], true), {
+    level: 'ok', title: 'No overlap', detail: '100 cm from the nearest wall', nearest: 100
+  })
+  const fixed = inspect({ ...englishRoom, fixed: [rack] }, table, [], true)
+  assert.equal(fixed.detail, '5 cm from Shelf')
+  assert.deepEqual(inspect(englishRoom, table, [rack], true), fixed)
+})
+
+test('英文提示覆盖尺寸、边界、碰撞和门窗，语言切换不改变判定和净距', () => {
+  const table = { ...item, name: 'Side table' }
+  const cabinet = { ...table, name: 'Cabinet', z: 10, d: 40, clearance: 50 }
+  const cases: [Partial<Rect>, Rect[], RegExp, RegExp][] = [
+    [{ w: 0 }, [], /Invalid dimensions/, /position/],
+    [{ x: -2.5 }, [], /Outside the room/, /2\.5 cm/],
+    [{ bottom: -1 }, [], /Below floor/, /1 cm/],
+    [{ h: 270 }, [], /ceiling/, /10 cm/],
+    [{}, [{ ...table, name: 'Sofa' }], /Overlaps with Sofa/, /rotate/],
+    [{ h: 210 }, [{ ...table, name: 'Wall cabinet', bottom: 200, h: 60 }], /Wall cabinet/, /10 cm too tall/],
+    [{ x: 310, z: 10 }, [], /Door blocked/, /open fully/],
+    [{ z: 99 }, [cabinet], /Cabinet may not open fully/, /50 cm/],
+    [{ z: 270, h: 100 }, [], /Window may be blocked/, /90 cm/]
+  ]
+  for (const [patch, fixed, title, detail] of cases) {
+    const space = { ...room, name: 'Studio', fixed }
+    const product = { ...table, ...patch }
+    const zh = inspect(space, product, [])
+    const en = inspect(space, product, [], true)
+    assert.equal(en.level, zh.level)
+    assert.equal(en.nearest, zh.nearest)
+    assert.match(en.title, title)
+    assert.match(en.detail, detail)
+    assert.doesNotMatch(en.title + en.detail, /\p{Script=Han}/u)
+  }
+})
